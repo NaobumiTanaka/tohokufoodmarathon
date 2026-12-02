@@ -18,6 +18,7 @@
     --cat-aid: #2e7d32;
     --cat-guard: #6a1b9a;
     --cat-bus: #00838f;
+    --cat-start_goal: #c62828;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; padding: 0; height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", sans-serif; }
@@ -98,9 +99,31 @@
     box-shadow: 0 3px 10px rgba(0,0,0,0.3); font-size: 22px; cursor: pointer;
   }
 
+  /* カテゴリー絞り込みバー */
+  #catFilterBar {
+    position: fixed; top: 86px; left: 0; right: 0; z-index: 650;
+    display: flex; gap: 6px; padding: 0 10px 4px; overflow-x: auto; -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  #catFilterBar::-webkit-scrollbar { display: none; }
+  .cat-chip {
+    flex-shrink: 0; display: flex; align-items: center; gap: 4px; border: 2px solid #ccc;
+    background: rgba(255,255,255,0.96); color: #888; border-radius: 18px; padding: 5px 10px;
+    font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; user-select: none;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.2); font-family: inherit;
+  }
+  .cat-chip .cnt { font-size: 10px; font-weight: 700; background: #eee; color: #666; border-radius: 9px; padding: 1px 6px; }
+  .cat-chip.on { color: #fff; }
+  .cat-chip.on .cnt { background: rgba(255,255,255,0.3); color: #fff; }
+  .cat-chip.all.on { background: #424242; border-color: #424242; }
+  .cat-chip.off { opacity: 0.75; }
+  body.drawing #catFilterBar { display: none; }
+  #map .leaflet-top { top: 46px; }
+  body.drawing #map .leaflet-top { top: 0; }
+
   /* 新規追加ヒント */
   #addHint {
-    position: fixed; top: 90px; left: 50%; transform: translateX(-50%);
+    position: fixed; top: 130px; left: 50%; transform: translateX(-50%);
     background: rgba(0,0,0,0.75); color: #fff; padding: 6px 14px; border-radius: 20px;
     font-size: 12px; z-index: 500; pointer-events: none; opacity: 0; transition: opacity 0.3s;
   }
@@ -214,6 +237,7 @@
   .cat-btn.selected.cat-aid { border-color: var(--cat-aid); background: #e8f5e9; color: var(--cat-aid); }
   .cat-btn.selected.cat-guard { border-color: var(--cat-guard); background: #f3e5f5; color: var(--cat-guard); }
   .cat-btn.selected.cat-bus { border-color: var(--cat-bus); background: #e0f7fa; color: var(--cat-bus); }
+  .cat-btn.selected.cat-start_goal { border-color: var(--cat-start_goal); background: #ffebee; color: var(--cat-start_goal); }
 
   /* トースト */
   #toast {
@@ -270,6 +294,7 @@
 </div>
 
 <div id="map"></div>
+<div id="catFilterBar"></div>
 <div id="addHint">地図を長押しして新しいポイントを追加</div>
 <div id="drawToolbar">
   <div class="draw-status" id="drawStatusLabel">コース描画中 - 地図をタップして線を引く</div>
@@ -336,7 +361,8 @@ const CATEGORIES = {
   caution: { label: '注意喚起',     color: '#e65100', icon: '⚠️' },
   aid:     { label: 'エイド・給水', color: '#2e7d32', icon: '💧' },
   guard:   { label: '立哨',         color: '#6a1b9a', icon: '🧍' },
-  bus:     { label: 'BUS',          color: '#00838f', icon: '🚌' }
+  bus:     { label: 'BUS',          color: '#00838f', icon: '🚌' },
+  start_goal: { label: 'スタート・ゴール', color: '#c62828', icon: '🏁' }
 };
 
 const STATUSES = {
@@ -357,6 +383,7 @@ let activePointId = null;  // モーダルで開いている / 新規追加中�
 let pendingNewLatLng = null; // 長押しで追加待ちの座標
 let pendingNewCategory = 'signage';
 let listFilter = 'all';    // all | signage | caution | aid
+let visibleCats = loadVisibleCats(); // 地図に表示するカテゴリー(全部表示のときは null)
 
 let placeholderMarker = null;
 let courseLine = null;         // 保存済みコースを表示するLeafletポリライン
@@ -538,6 +565,7 @@ async function saveCourseRemote(pointsArr) {
 // =============================================================================
 
 function render() {
+  renderCatFilter();
   renderMarkers();
   renderStats();
   renderLegend();
@@ -577,6 +605,7 @@ function renderMarkers() {
   markers = {};
 
   points.forEach(function (p) {
+    if (!isCatVisible(p.category)) return;
     const marker = L.marker([parseFloat(p.lat), parseFloat(p.lng)], { icon: markerIconFor(p) });
     marker.on('click', function () { openEditModal(p.id); });
     marker.addTo(map);
@@ -586,14 +615,15 @@ function renderMarkers() {
 
 function renderStats() {
   const counts = { not_placed: 0, placed: 0, collected: 0 };
-  points.forEach(function (p) { if (counts[p.status] !== undefined) counts[p.status]++; });
+  const shown = visiblePoints();
+  shown.forEach(function (p) { if (counts[p.status] !== undefined) counts[p.status]++; });
 
   const el = document.getElementById('statsOverlay');
   el.innerHTML = STATUS_ORDER.map(function (key) {
     const s = STATUSES[key];
     return '<div class="stat-row"><span class="dot" style="background:' + s.color + '"></span>' +
            s.label + '<span class="stat-count">' + counts[key] + '</span></div>';
-  }).join('') + '<div class="stat-row" style="border-top:1px solid #eee;margin-top:4px;padding-top:4px;">計<span class="stat-count">' + points.length + '</span></div>';
+  }).join('') + '<div class="stat-row" style="border-top:1px solid #eee;margin-top:4px;padding-top:4px;">' + (visibleCats ? '表示中 計' : '計') + '<span class="stat-count">' + shown.length + '</span></div>';
 }
 
 function renderLegend() {
@@ -607,11 +637,77 @@ function renderLegend() {
 }
 
 function renderProgress() {
-  const total = points.length;
-  const done = points.filter(function (p) { return p.status === 'placed' || p.status === 'collected'; }).length;
+  const shown = visiblePoints();
+  const total = shown.length;
+  const done = shown.filter(function (p) { return p.status === 'placed' || p.status === 'collected'; }).length;
   const pct = total === 0 ? 0 : Math.round((done / total) * 100);
   document.getElementById('progressBar').style.width = pct + '%';
-  document.getElementById('progressLabel').textContent = total === 0 ? 'ポイントがまだありません' : ('設置進捗 ' + done + '/' + total + ' (' + pct + '%)');
+  document.getElementById('progressLabel').textContent = total === 0 ? 'ポイントがまだありません' : ((visibleCats ? '【' + visibleCats.map(function (k) { return CATEGORIES[k] ? CATEGORIES[k].label : k; }).join('・') + '】' : '') + '設置進捗 ' + done + '/' + total + ' (' + pct + '%)');
+}
+
+// =============================================================================
+// 地図のカテゴリー絞り込み
+// =============================================================================
+
+function loadVisibleCats() {
+  try {
+    const v = JSON.parse(localStorage.getItem('tfm_signage_visible_cats') || 'null');
+    return Array.isArray(v) && v.length ? v : null;
+  } catch (e) { return null; }
+}
+
+function saveVisibleCats() {
+  try {
+    if (visibleCats) localStorage.setItem('tfm_signage_visible_cats', JSON.stringify(visibleCats));
+    else localStorage.removeItem('tfm_signage_visible_cats');
+  } catch (e) {}
+}
+
+function catKeyOf(p) { return CATEGORIES[p.category] ? p.category : 'signage'; }
+function isCatVisible(cat) { return !visibleCats || visibleCats.indexOf(CATEGORIES[cat] ? cat : 'signage') !== -1; }
+function visiblePoints() { return points.filter(function (p) { return isCatVisible(p.category); }); }
+
+// すべて表示中にカテゴリーをタップ → そのカテゴリーだけ表示
+// 絞り込み中にタップ → そのカテゴリーの表示/非表示を切り替え(全部消えたら全表示に戻す)
+function toggleCat(key) {
+  if (key === 'all') {
+    visibleCats = null;
+  } else if (!visibleCats) {
+    visibleCats = [key];
+  } else if (visibleCats.indexOf(key) !== -1) {
+    visibleCats = visibleCats.filter(function (k) { return k !== key; });
+    if (!visibleCats.length) visibleCats = null;
+  } else {
+    visibleCats = visibleCats.concat([key]);
+    if (visibleCats.length >= Object.keys(CATEGORIES).length) visibleCats = null;
+  }
+  saveVisibleCats();
+  renderCatFilter();
+  renderMarkers();
+  renderStats();
+  renderProgress();
+}
+
+function renderCatFilter() {
+  const counts = {};
+  points.forEach(function (p) { const k = catKeyOf(p); counts[k] = (counts[k] || 0) + 1; });
+  if (visibleCats) {
+    visibleCats = visibleCats.filter(function (k) { return CATEGORIES[k]; });
+    if (!visibleCats.length) visibleCats = null;
+  }
+  const el = document.getElementById('catFilterBar');
+  let html = '<button class="cat-chip all' + (visibleCats ? ' off' : ' on') + '" data-cat="all">すべて<span class="cnt">' + points.length + '</span></button>';
+  Object.keys(CATEGORIES).forEach(function (key) {
+    const c = CATEGORIES[key];
+    const on = !!visibleCats && visibleCats.indexOf(key) !== -1;
+    const style = on ? 'background:' + c.color + ';border-color:' + c.color : 'border-color:' + c.color;
+    html += '<button class="cat-chip' + (on ? ' on' : (visibleCats ? ' off' : '')) + '" data-cat="' + key + '" style="' + style + '">' +
+      c.icon + ' ' + c.label + '<span class="cnt">' + (counts[key] || 0) + '</span></button>';
+  });
+  el.innerHTML = html;
+  el.querySelectorAll('.cat-chip').forEach(function (b) {
+    b.addEventListener('click', function () { toggleCat(b.getAttribute('data-cat')); });
+  });
 }
 
 function renderList() {
@@ -667,6 +763,7 @@ function renderList() {
 
 function enterDrawMode() {
   drawMode = true;
+  document.body.classList.add('drawing');
   drawingPoints = savedCoursePoints.map(function (p) { return { lat: p.lat, lng: p.lng }; });
   document.getElementById('courseDrawBtn').classList.add('active');
   document.getElementById('drawToolbar').classList.add('show');
@@ -677,6 +774,7 @@ function enterDrawMode() {
 
 function exitDrawMode() {
   drawMode = false;
+  document.body.classList.remove('drawing');
   document.getElementById('courseDrawBtn').classList.remove('active');
   document.getElementById('drawToolbar').classList.remove('show');
   if (drawLine) { map.removeLayer(drawLine); drawLine = null; }
