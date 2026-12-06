@@ -267,6 +267,7 @@ const STATUS_ORDER = ['preparing', 'ready', 'open', 'closed'];
 
 const TARGETS = {
   all:   'フル・ハーフ全員',
+  lap1:  '1周目(フル1周目＋ハーフ)',
   full:  'フル(1・2周目)',
   full1: 'フル1周目のみ',
   full2: 'フル2周目のみ',
@@ -442,7 +443,7 @@ function peakOf(aid) {
 function expectedForTarget(target) {
   const f = catParams('full'), h = catParams('half');
   const fn = Math.round(f.entries * f.rate), hn = Math.round(h.entries * h.rate);
-  return { all: fn * 2 + hn, full: fn * 2, full1: fn, full2: fn, half: hn }[target] || 0;
+  return { all: fn * 2 + hn, lap1: fn + hn, full: fn * 2, full1: fn, full2: fn, half: hn }[target] || 0;
 }
 
 // =============================================================================
@@ -941,6 +942,8 @@ function renderMapMarkers() {
   Object.keys(aidMarkers).forEach(function (k) { map.removeLayer(aidMarkers[k]); });
   aidMarkers = {};
   data.aids.forEach(function (a) {
+    // 座標が未設定のエイド(運営計画から追加したエイド10など)は地図に出さない
+    if (a.lat === '' || a.lng === '' || isNaN(Number(a.lat)) || isNaN(Number(a.lng))) return;
     const st = statusOf(a);
     const m = L.marker([Number(a.lat), Number(a.lng)], {
       icon: L.divIcon({ className: '', html: '<div class="aid-marker" style="background:' + st.color + '">' + esc(a.no) + '</div>', iconSize: [30, 30], iconAnchor: [15, 15] })
